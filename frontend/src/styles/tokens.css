@@ -1,0 +1,13 @@
+/* Design tokens as RGB channels. Dark is default; light is first-class. */
+:root, [data-theme='dark'] {
+  --bg: 7 9 15; --base: 11 16 32; --panel: 16 24 48; --raised: 22 33 63; --field: 30 44 82; --line: 37 51 92;
+  --blue: 59 123 255; --cyan: 34 211 238; --violet: 139 92 246; --emerald: 52 211 153; --amber: 245 177 76; --rose: 248 113 113;
+  --t1: 232 236 248; --t2: 156 168 199; --t3: 102 115 154; color-scheme: dark;
+}
+[data-theme='light'] {
+  --bg: 245 247 252; --base: 238 242 250; --panel: 255 255 255; --raised: 247 249 253; --field: 232 237 248; --line: 208 216 235;
+  --blue: 36 94 224; --cyan: 8 145 178; --violet: 109 60 214; --emerald: 4 120 87; --amber: 180 100 8; --rose: 200 50 50;
+  --t1: 14 21 48; --t2: 72 84 118; --t3: 105 116 148; color-scheme: light;
+}
+:root, [data-theme='dark'] { --shadow-1: 0 1px 2px rgb(0 0 0 / .35); --shadow-2: 0 8px 24px -8px rgb(0 0 0 / .55); --edge: rgb(255 255 255 / .05); --wash: .16; }
+[data-theme='light'] { --shadow-1: 0 1px 2px rgb(14 21 48 / .08); --shadow-2: 0 8px 24px -8px rgb(14 21 48 / .16); --edge: rgb(255 255 255 / .9); --wash: .09; }
