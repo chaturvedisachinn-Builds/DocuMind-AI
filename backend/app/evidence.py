@@ -16,6 +16,11 @@ STOP = {
     "explain", "describe", "according",
 }
 
+TABLE_LOOKUP_STOP = STOP | {
+    "value", "values", "result", "results", "parameter", "parameters",
+    "number", "numbers", "equals", "equal", "corresponding", "row",
+}
+
 FACT_ANCHORS = {"founder", "ceo", "owner"}
 
 RESPONSIBILITY_TERMS = {
@@ -113,6 +118,55 @@ def _candidate_month(text: str):
     return _MONTH_ALIASES[month_match.group(1).lower()]
 
 
+def _table_parameter_value_match(question: str, text: str) -> bool:
+    """Match a requested number to a labelled cell in a structured table row.
+
+    The table representation is generic ``Header: value`` text, so this is
+    domain-independent and returns the full matching row with its associated
+    value columns. It does not contain document-specific terms or values.
+    """
+    row_match = re.search(
+        r"Table\s+\d+\s*,\s*row\s+\d+\s*:\s*(.*)",
+        text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not row_match:
+        return False
+
+    requested_numbers = set(
+        re.findall(r"-?\d[\d,]*(?:\.\d+)?", question)
+    )
+
+    # Do not interpret document references as requested table values.
+    locator_numbers = set(
+        re.findall(
+            r"\b(?:experiment|figure|table|page|chapter)\s*(?:no\.?\s*)?(-?\d[\d,]*(?:\.\d+)?)",
+            question,
+            re.IGNORECASE,
+        )
+    )
+    requested_numbers -= locator_numbers
+    if not requested_numbers:
+        return False
+
+    question_terms = set(_terms(question)) - TABLE_LOOKUP_STOP
+    pairs = re.findall(
+        r"(?:^|\|)\s*([^:|]+?)\s*:\s*([^|]+)",
+        row_match.group(1),
+    )
+    for label, value in pairs:
+        cell_numbers = set(
+            re.findall(r"-?\d[\d,]*(?:\.\d+)?", value)
+        )
+        if (
+            requested_numbers & cell_numbers
+            and question_terms & set(_terms(label))
+        ):
+            return True
+
+    return False
+
+
 def _section_contexts(rows):
     """Infer section context using stored headings and heading spans."""
 
@@ -175,6 +229,15 @@ def _table_row_groups(group):
         return [group]
 
     result = []
+
+    # Preserve the table caption/header before the first data row as a
+    # separate candidate for column-heading questions.
+    header_text = combined[:matches[0].start()].strip()
+    if header_text:
+        header_group = [dict(group[0])]
+        header_group[0]["text"] = header_text
+        result.append(header_group)
+
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(combined)
         row_text = combined[match.start():end].strip()
@@ -270,8 +333,16 @@ def _table_row_rectangles(text, blocks):
 
 
 def _evidence_kind(row):
-    """Return the evidence type, defaulting legacy rows to ordinary text."""
-    return row.get("kind") or "text"
+    """Return the evidence type for dict and sqlite3.Row records.
+
+    Older evidence records may not contain a kind column; treat those as
+    ordinary text while preserving explicit table and bullet types.
+    """
+    try:
+        kind = row["kind"]
+    except (KeyError, IndexError):
+        kind = None
+    return kind or "text"
 
 
 def _candidates(rows):
@@ -294,7 +365,7 @@ def _candidates(rows):
                 current
                 and _evidence_kind(row) == "bullet"
                 and _evidence_kind(current[-1]) == "bullet"
-                and row.get("heading") == current[-1].get("heading")
+                and row["heading"] == current[-1]["heading"]
             )
 
             different_kind = (
@@ -447,15 +518,10 @@ def select(question: str, rows, maximum: int = 5):
     if not rows:
         return []
 
-    # SQLite returns sqlite3.Row objects, which support key indexing but
-    # do not implement dict.get(). Normalize once so the selector can safely
-    # use both mapping access styles throughout its helpers.
-    rows = [dict(row) for row in rows]
-
     terms = _terms(question)
     question_lower = question.lower()
 
-    numbers = re.findall(r"\d[\d,]*", question)
+    numbers = re.findall(r"-?\d[\d,]*(?:\.\d+)?", question)
 
     question_terms = set(terms)
 
@@ -516,6 +582,55 @@ def select(question: str, rows, maximum: int = 5):
             "duration",
             "period",
             "number of",
+        )
+    )
+
+    source_code_intent = bool(
+        question_terms
+        & {
+            "code", "program", "equation", "formula", "condition",
+            "initialize", "initializes", "initialized", "initialise",
+            "initialises", "initialised", "initialization",
+        }
+    )
+
+    exact_table_lookup = bool(
+        re.search(
+            r"\b(?:parameter\s+)?v\s*(?:=|equals?)\s*-?\d",
+            question_lower,
+        )
+    )
+
+    table_header_intent = any(
+        phrase in question_lower
+        for phrase in (
+            "column heading",
+            "column headings",
+            "column header",
+            "column headers",
+            "table heading",
+            "table headings",
+            "table header",
+            "table headers",
+            "name the columns",
+            "what are the columns",
+        )
+    )
+
+    graph_title_intent = (
+        any(term in question_terms for term in ("graph", "plot", "figure", "chart"))
+        and any(term in question_terms for term in ("title", "caption", "called", "named"))
+    ) or any(
+        phrase in question_lower
+        for phrase in (
+            "title of the graph",
+            "title of graph",
+            "title of the plot",
+            "title of the figure",
+            "graph title",
+            "plot title",
+            "figure title",
+            "chart title",
         )
     )
 
@@ -594,6 +709,32 @@ def select(question: str, rows, maximum: int = 5):
         first = group[0]
         last = group[-1]
 
+        # For an explicit parameter-value lookup, retain only its
+        # matching structured table row.
+        if (
+            exact_table_lookup
+            and _evidence_kind(first) == "table"
+            and not _table_parameter_value_match(question, text)
+        ):
+            continue
+
+        # Source-code questions should use program evidence, not
+        # derived output-table rows.
+        if source_code_intent and _evidence_kind(first) == "table":
+            continue
+
+        # For heading questions, exclude individual numeric table rows.
+        if (
+            table_header_intent
+            and _evidence_kind(first) == "table"
+            and re.search(r"Table\s+\d+\s*,\s*row\s+\d+\s*:", text, re.I)
+        ):
+            continue
+
+        # Graph/plot-title questions should not select unrelated table rows.
+        if graph_title_intent and _evidence_kind(first) == "table":
+            continue
+
         # For a direct month-specific question, keep only the matching
         # structured monthly table row. Comparison questions deliberately
         # bypass this filter because they need multiple months.
@@ -660,11 +801,30 @@ def select(question: str, rows, maximum: int = 5):
 
         score = lexical + numeric * 2
 
+        if table_header_intent and _evidence_kind(first) == "table":
+            if re.search(r"\bColumn\s+headers?\s*:", text, re.I):
+                score += 20
+
+        if graph_title_intent and _evidence_kind(first) != "table":
+            has_explicit_plot_title = bool(
+                re.search(r"\btitle\s*\(", text, re.I)
+                or re.search(r"\bFigure\s+\d+(?:\.\d+)?\s*:", text, re.I)
+            )
+            if has_explicit_plot_title:
+                score += 20
+            elif any(term in candidate_terms for term in ("graph", "plot", "figure", "chart")):
+                score += 8
+
         if (
             _evidence_kind(first) == "table"
             and re.search(r"Table\s+\d+\s*,\s*row\s+\d+\s*:", text, re.I)
         ):
             score += 8
+
+            # Prioritize the exact parameter row while retaining every cell
+            # in that row as evidence for its corresponding value.
+            if _table_parameter_value_match(question, text):
+                score += 35
 
             # For revenue/expense comparisons, prefer the underlying monthly
             # financial rows over narrative references or suggested questions.
@@ -771,6 +931,21 @@ def select(question: str, rows, maximum: int = 5):
 
     if comparison_intent:
         selected = _aggregate_comparison_rows(selected)
+
+    # If an explicit parameter-value lookup has a matching table row,
+    # return that exact row instead of unrelated code or narrative spans.
+    if exact_table_lookup:
+        matching_table_rows = [
+            item for item in selected
+            if re.search(
+                r"Table\s+\d+\s*,\s*row\s+\d+\s*:",
+                item["snippet"],
+                re.IGNORECASE,
+            )
+            and _table_parameter_value_match(question, item["snippet"])
+        ]
+        if matching_table_rows:
+            selected = matching_table_rows
 
     return sorted(
         selected,

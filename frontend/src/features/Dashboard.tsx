@@ -209,7 +209,7 @@ export function Dashboard() {
 
             <p className="mb-6 inline-flex items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-300/5 px-4 py-2 font-mono text-xs tracking-wider text-cyan-200">
               <span className="h-2 w-2 rounded-full bg-cyan-300 shadow-[0_0_10px_#22d3ee]" />
-              MULTIMODAL DOCUMENT INTELLIGENCE
+              EVIDENCE-FIRST DOCUMENT INTELLIGENCE
             </p>
 
             <h2 className="max-w-2xl text-4xl font-semibold leading-[1.08] tracking-tight md:text-6xl">
@@ -221,7 +221,7 @@ export function Dashboard() {
 
             <p className="mt-6 max-w-lg text-sm leading-7 !text-slate-300 md:text-base">
               Transform complex documents into meaningful knowledge with
-              advanced retrieval, multimodal understanding, and
+              advanced retrieval, table extraction, and
               evidence-grounded AI.
             </p>
 

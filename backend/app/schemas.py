@@ -9,7 +9,7 @@ class PageEvidence(BaseModel):
     page_number: int
     snippet: str
     score: float
-    retrieval: Literal["bm25", "hybrid", "visual"]
+    retrieval: Literal["bm25", "hybrid"]
     evidence_id: str | None = None
     heading: str | None = None
     start_word_index: int | None = None

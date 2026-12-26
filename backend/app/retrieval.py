@@ -7,6 +7,28 @@ def _terms(value: str) -> list[str]:
     return re.findall(r"[a-z0-9]{2,}", value.lower())
 
 
+PAGE_REFERENCE = re.compile(
+    r"\b(?:on|from|at)?\s*page(?:\s+number)?\s+(?:no\.?\s*)?(\d{1,4})\b",
+    re.IGNORECASE,
+)
+
+
+def requested_page_number(question: str) -> int | None:
+    """Return an explicit page reference, never an unrelated numeric value."""
+    match = PAGE_REFERENCE.search(question)
+    if not match:
+        return None
+    page_number = int(match.group(1))
+    return page_number if page_number > 0 else None
+
+
+def filter_chunks_by_page(chunks, page_number: int | None):
+    """Keep normal retrieval unchanged unless a page was explicitly requested."""
+    if page_number is None:
+        return chunks
+    return [row for row in chunks if row["page_number"] == page_number]
+
+
 def bm25(question: str, chunks) -> list[tuple[object, float]]:
     query = _terms(question)
     if not query:

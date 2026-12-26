@@ -82,23 +82,6 @@ class Storage:
 
                 CREATE INDEX IF NOT EXISTS idx_chunk_spans_chunk
                 ON chunk_spans(chunk_id);
-
-                CREATE TABLE IF NOT EXISTS visual_assets (
-                    image_id TEXT NOT NULL,
-                    document_id TEXT NOT NULL,
-                    page_number INTEGER NOT NULL,
-                    file_path TEXT NOT NULL,
-                    sha256 TEXT NOT NULL,
-                    width INTEGER NOT NULL DEFAULT 0,
-                    height INTEGER NOT NULL DEFAULT 0,
-                    description TEXT,
-                    bbox_json TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL,
-                    PRIMARY KEY (image_id, page_number)
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_visual_assets_document
-                ON visual_assets(document_id);
             ''')
 
             columns = {
@@ -276,6 +259,32 @@ class Storage:
                 (document_id,),
             ).fetchone()
 
+    def document_by_sha256(self, digest: str):
+        with self.connection() as db:
+            return db.execute(
+                'SELECT * FROM documents WHERE sha256 = ?',
+                (digest,),
+            ).fetchone()
+
+    def retry_document(
+        self,
+        document_id: str,
+        filename: str,
+        stored_path: str,
+        size_bytes: int,
+    ) -> None:
+        """Reopen a failed document record without weakening ready duplicates."""
+        with self.connection() as db:
+            db.execute(
+                '''
+                UPDATE documents
+                SET filename=?, stored_path=?, size_bytes=?, status='processing',
+                    page_count=NULL, error=NULL
+                WHERE id=? AND status='failed'
+                ''',
+                (filename, stored_path, size_bytes, document_id),
+            )
+
     def insert_document(self, values: tuple) -> None:
         with self.connection() as db:
             db.execute(
@@ -446,7 +455,11 @@ class Storage:
                 (document_id, page_number),
             ).fetchone()
 
-    def chunks(self, document_ids: list[str] | None = None):
+    def chunks(
+        self,
+        document_ids: list[str] | None = None,
+        page_number: int | None = None,
+    ):
         query = '''
             SELECT chunks.*, documents.filename
             FROM chunks
@@ -463,6 +476,10 @@ class Storage:
             )
 
             params.extend(document_ids)
+
+        if page_number is not None:
+            query += ' AND chunks.page_number = ?'
+            params.append(page_number)
 
         with self.connection() as db:
             return db.execute(query, params).fetchall()
@@ -534,85 +551,6 @@ class Storage:
             )
 
             db.execute(
-                'DELETE FROM visual_assets WHERE document_id=?',
-                (document_id,),
-            )
-
-            db.execute(
                 'DELETE FROM documents WHERE id=?',
                 (document_id,),
             )
-
-    # ---------------------------------------------------------
-    # Visual asset storage
-    # ---------------------------------------------------------
-
-    def replace_visual_assets(
-        self,
-        document_id: str,
-        assets: list[dict],
-    ) -> None:
-        """Replace visual asset records for one document."""
-
-        created_at = datetime.now(timezone.utc).isoformat()
-        rows = []
-
-        for asset in assets:
-            if asset.get("document_id") != document_id:
-                raise ValueError("Visual asset document ID mismatch.")
-
-            for occurrence in asset.get("occurrences") or []:
-                page_number = int(occurrence["page_number"])
-                rows.append((
-                    asset["image_id"],
-                    document_id,
-                    page_number,
-                    asset["file_path"],
-                    asset["sha256"],
-                    int(asset.get("width", 0)),
-                    int(asset.get("height", 0)),
-                    asset.get("description"),
-                    json.dumps(
-                        occurrence.get("bbox", []),
-                        ensure_ascii=False,
-                    ),
-                    created_at,
-                ))
-
-        with self.connection() as db:
-            db.execute(
-                "DELETE FROM visual_assets WHERE document_id=?",
-                (document_id,),
-            )
-
-            if rows:
-                db.executemany(
-                    """
-                    INSERT INTO visual_assets (
-                        image_id, document_id, page_number, file_path,
-                        sha256, width, height, description, bbox_json,
-                        created_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    rows,
-                )
-
-    def visual_assets(
-        self,
-        document_ids: list[str] | None = None,
-    ) -> list:
-        """Retrieve visual assets, optionally for selected documents."""
-
-        query = "SELECT * FROM visual_assets WHERE 1=1"
-        params = []
-
-        if document_ids:
-            placeholders = ",".join("?" for _ in document_ids)
-            query += f" AND document_id IN ({placeholders})"
-            params.extend(document_ids)
-
-        query += " ORDER BY document_id, page_number"
-
-        with self.connection() as db:
-            return db.execute(query, params).fetchall()

@@ -247,7 +247,7 @@ export function Workspace() {
       // keyword overlap: that can incorrectly prefer a narrative sentence.
       const bestEvidence = result.evidence[0]
 
-      if (bestEvidence) {
+      if (bestEvidence && !result.abstained) {
         setActiveEvidenceId(bestEvidence.id)
         setFocusedSnippet(
           getFocusedSnippet(bestEvidence.excerpt, question.trim()),
@@ -538,7 +538,7 @@ export function Workspace() {
               <div className="rounded-ctl border border-evidence/30 bg-evidence/5 p-3">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-xs uppercase text-evidence">
-                    {answer.answerMode} answer
+                    {answer.abstained ? 'Not answered' : `${answer.answerMode} answer`}
                   </span>
                   <span className="font-mono text-xs text-t3">
                     {answer.latencyMs.toFixed(0)} ms
@@ -557,7 +557,7 @@ export function Workspace() {
 
                 {answer.abstained && (
                   <p className="mt-2 text-xs text-amber-400">
-                    Insufficient evidence to provide a grounded answer.
+                    No validated answer. Any passages listed are search results, not an answer.
                   </p>
                 )}
 

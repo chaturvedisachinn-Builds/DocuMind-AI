@@ -94,6 +94,9 @@ export const useDocs = create<DocsState>((set) => ({
       return
     }
 
+    const failures: string[] = []
+    set({ error: null })
+
     for (const file of files) {
       try {
         const uploaded = await documindApi.uploadDocument(file)
@@ -103,16 +106,18 @@ export const useDocs = create<DocsState>((set) => ({
             ...state.docs.filter((doc) => doc.id !== uploaded.id),
             mapDocument(uploaded),
           ],
-          error: null,
         }))
       } catch (error) {
-        set({
-          error:
-            error instanceof Error
-              ? error.message
-              : `Upload failed: ${file.name}`,
-        })
+        failures.push(
+          `${file.name}: ${error instanceof Error ? error.message : 'Upload failed'}`
+        )
       }
+    }
+
+    if (failures.length) {
+      // Reload so documents that failed processing appear in the library.
+      await useDocs.getState().loadDocuments()
+      set({ error: failures.join(' | ') })
     }
   },
 
