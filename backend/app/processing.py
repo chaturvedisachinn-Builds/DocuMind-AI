@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from io import BytesIO
 import hashlib
-import json
 import re
 import uuid
 
@@ -20,97 +19,6 @@ class ParsedPage:
     native_text: str = ""
     table_text: str = ""
 
-
-
-@dataclass
-class ExtractedImage:
-    """A unique image asset and the PDF page locations where it appears."""
-    image_id: str
-    document_id: str
-    file_path: str
-    sha256: str
-    width: int
-    height: int
-    extension: str
-    occurrences: list[dict]
-
-
-def extract_pdf_images(
-    pdf_path: Path,
-    document_id: str,
-    output_dir: Path,
-) -> list[dict]:
-    """Extract embedded PDF images once and write a page-aware manifest.
-
-    Duplicate image bytes are stored once per document; every occurrence keeps
-    its own page number and PDF-coordinate bounding box. This is deliberately
-    independent of OCR/text extraction and does not alter the SQLite schema.
-    """
-    try:
-        import fitz
-    except ImportError as error:
-        raise RuntimeError("Image extraction requires PyMuPDF.") from error
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    assets: dict[str, dict] = {}
-    pdf = fitz.open(pdf_path)
-    try:
-        for page_index, page in enumerate(pdf, start=1):
-            for image_info in page.get_images(full=True):
-                xref = int(image_info[0])
-                extracted = pdf.extract_image(xref)
-                image_bytes = extracted.get("image", b"")
-                if not image_bytes:
-                    continue
-
-                digest = hashlib.sha256(image_bytes).hexdigest()
-                extension = re.sub(
-                    r"[^a-zA-Z0-9]", "", extracted.get("ext", "png")
-                ).lower() or "png"
-                image_id = f"img_{digest[:16]}"
-                asset = assets.get(digest)
-                if asset is None:
-                    filename = f"{image_id}.{extension}"
-                    target = output_dir / filename
-                    if not target.exists():
-                        target.write_bytes(image_bytes)
-                    asset = {
-                        "image_id": image_id,
-                        "document_id": document_id,
-                        "file_path": str(target),
-                        "sha256": digest,
-                        "width": int(extracted.get("width", 0)),
-                        "height": int(extracted.get("height", 0)),
-                        "extension": extension,
-                        "occurrences": [],
-                    }
-                    assets[digest] = asset
-
-                try:
-                    rectangles = page.get_image_rects(xref, transform=False)
-                except Exception:
-                    rectangles = []
-                for rect in rectangles:
-                    asset["occurrences"].append({
-                        "page_number": page_index,
-                        "bbox": [
-                            round(float(rect.x0), 3),
-                            round(float(rect.y0), 3),
-                            round(float(rect.x1), 3),
-                            round(float(rect.y1), 3),
-                        ],
-                        "xref": xref,
-                    })
-    finally:
-        pdf.close()
-
-    result = list(assets.values())
-    manifest_path = output_dir / "manifest.json"
-    manifest_path.write_text(
-        json.dumps(result, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    return result
 
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()

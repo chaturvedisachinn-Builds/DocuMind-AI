@@ -18,8 +18,7 @@ interface PdfViewerProps {
   documentId: string;
   pageNumber: number;
   textBlocks: PdfTextBlock[];
-  // Retained for compatibility with Workspace.
-  // Visual highlighting is intentionally disabled.
+  // Rectangles are in PDF points, measured from the page's top left.
   highlightText?: string;
   highlightRectangles?: PdfTextBlock[];
 }
@@ -27,7 +26,9 @@ interface PdfViewerProps {
 export default function PdfViewer({
   documentId,
   pageNumber,
+  highlightRectangles,
 }: PdfViewerProps) {
+  const [scale, setScale] = useState(1);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -99,6 +100,7 @@ export default function PdfViewer({
         canvas.style.width = `${viewport.width}px`;
         canvas.style.height = `${viewport.height}px`;
 
+        setScale(scale);
         setPageSize({
           width: viewport.width,
           height: viewport.height,
@@ -192,6 +194,19 @@ export default function PdfViewer({
               className="block"
               aria-label={`PDF page ${pageNumber}`}
             />
+            {!loading && highlightRectangles?.map((r, i) => (
+              <div
+                key={i}
+                className="pointer-events-none absolute"
+                style={{
+                  left: r.x0 * scale,
+                  top: r.y0 * scale,
+                  width: (r.x1 - r.x0) * scale,
+                  height: (r.y1 - r.y0) * scale,
+                  background: "rgba(250, 204, 21, 0.35)",
+                }}
+              />
+            ))}
           </div>
         </div>
       )}

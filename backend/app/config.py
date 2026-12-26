@@ -22,7 +22,7 @@ class Settings:
     enable_chroma: bool = _bool("DOCUMIND_ENABLE_CHROMA")
     embedding_model: str = os.getenv("DOCUMIND_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
     gemini_api_key: str | None = os.getenv("GEMINI_API_KEY")
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
     enable_reranker: bool = _bool("DOCUMIND_ENABLE_RERANKER")
     reranker_model: str = os.getenv("DOCUMIND_RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
 
@@ -40,10 +40,6 @@ class Settings:
     @property
     def chroma_dir(self) -> Path:
         return self.data_dir / "chroma"
-
-    @property
-    def image_dir(self) -> Path:
-        return self.data_dir / "images"
 
 
 settings = Settings()
